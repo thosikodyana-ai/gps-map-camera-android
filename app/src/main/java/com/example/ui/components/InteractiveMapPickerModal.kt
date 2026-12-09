@@ -128,6 +128,7 @@ fun InteractiveMapPickerDialog(
     initialLongitude: Double,
     initialAddress: String,
     mapTileFetcher: MapTileFetcher,
+    initialIsSatellite: Boolean = false,
     onReverseGeocodeRequest: suspend (Double, Double) -> GeocodedAddressParts?,
     onSearchPlacesRequest: suspend (String) -> List<PlaceSearchResult> = { emptyList() },
     onRequestMyGpsLocation: suspend () -> Pair<Double, Double>?,
@@ -144,8 +145,8 @@ fun InteractiveMapPickerDialog(
     // Draft Map Viewport Center & Zoom (only committed when user clicks "Pilih Lokasi / OK")
     var viewportCenterLat by remember(safeInitLat, safeInitLon) { mutableDoubleStateOf(safeInitLat) }
     var viewportCenterLon by remember(safeInitLat, safeInitLon) { mutableDoubleStateOf(safeInitLon) }
-    var zoomLevel by remember { mutableIntStateOf(16) }
-    var isSatelliteLayer by remember { mutableStateOf(false) }
+    var zoomLevel by remember { mutableIntStateOf(17) }
+    var isSatelliteLayer by remember { mutableStateOf(initialIsSatellite) }
 
     // Draft Selected Marker Point (can be placed by tapping anywhere on the map, dragging, or searching)
     var selectedLat by remember(safeInitLat, safeInitLon) { mutableDoubleStateOf(safeInitLat) }
@@ -250,8 +251,8 @@ fun InteractiveMapPickerDialog(
         val (baseX, baseY, z) = currentTileKey
         val prefix = if (isSatelliteLayer) "sat" else "osm"
 
-        for (dx in -1..1) {
-            for (dy in -1..1) {
+        for (dx in -2..2) {
+            for (dy in -2..2) {
                 val tx = baseX + dx
                 val ty = baseY + dy
                 val key = "${prefix}_${z}_${tx}_${ty}"
@@ -631,8 +632,8 @@ fun InteractiveMapPickerDialog(
                     val prefix = if (isSatelliteLayer) "sat" else "osm"
 
                     // Draw surrounding slippy map tiles using pre-cached ImageBitmap (zero allocation in onDraw)
-                    for (dx in -1..1) {
-                        for (dy in -1..1) {
+                    for (dx in -2..2) {
+                        for (dy in -2..2) {
                             val tx = baseX + dx
                             val ty = baseY + dy
                             val screenLeft = viewCenterX + ((tx - centerTileX) * tileRenderPx).toFloat()
@@ -698,6 +699,17 @@ fun InteractiveMapPickerDialog(
                         radius = 32.dp.toPx(),
                         center = Offset(markerX, markerY),
                         style = Stroke(width = 2.dp.toPx())
+                    )
+                    // Exact pinpoint coordinate dot directly under the teardrop pin tip
+                    drawCircle(
+                        color = Color.White,
+                        radius = 4.dp.toPx(),
+                        center = Offset(markerX, markerY)
+                    )
+                    drawCircle(
+                        color = Color(0xFFEA4335),
+                        radius = 2.5.dp.toPx(),
+                        center = Offset(markerX, markerY)
                     )
 
                     // Draw Teardrop Pin Marker with tip exactly at (markerX, markerY)

@@ -13,11 +13,15 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    val resolvedVersionCode = if (ciRunNumber != null && ciRunNumber > 0) 100 + ciRunNumber else 113
+    val resolvedVersionName = if (ciRunNumber != null && ciRunNumber > 0) "1.1.$ciRunNumber" else "1.1.13"
+
     applicationId = "com.aistudio.gpsmapcamera.xkrp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

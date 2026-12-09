@@ -6,13 +6,25 @@ import com.example.model.PlusCodeGenerator
 import com.example.stamp.WebMercatorMath
 import com.example.ui.components.parseCoordinateInput
 import com.example.ui.components.tryExtractPastedCoordinatePair
+import com.example.update.AppVersionComparator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
 class ExampleUnitTest {
+
+    @Test
+    fun appVersionComparator_comparesSemanticVersionsAccurately() {
+        assertTrue(AppVersionComparator.isNewerVersion("1.1", "v1.1.13"))
+        assertTrue(AppVersionComparator.isNewerVersion("1.1.12", "v1.1.13"))
+        assertTrue(AppVersionComparator.isNewerVersion("1.1.13", "v1.2.0"))
+        assertFalse(AppVersionComparator.isNewerVersion("1.1.13", "v1.1.13"))
+        assertFalse(AppVersionComparator.isNewerVersion("1.1.14", "v1.1.13"))
+        assertFalse(AppVersionComparator.isNewerVersion("2.0.0", "v1.9.99"))
+    }
 
     @Test
     fun parseCoordinateInput_supportsCommaAndDotDecimals() {
@@ -47,6 +59,39 @@ class ExampleUnitTest {
 
         assertTrue("Latitude roundtrip must be within 1e-6", abs(originalLat - recoveredLat) < 1e-5)
         assertTrue("Longitude roundtrip must be within 1e-6", abs(originalLon - recoveredLon) < 1e-5)
+    }
+
+    @Test
+    fun centeredTileMosaic_placesExactCoordinateAtMiniMapCenterWithFullCoverage() {
+        val lat = -7.089539
+        val lon = 109.025737
+        val zoom = 17
+        val sizePx = 280
+
+        val (exactX, exactY) = WebMercatorMath.latLonToExactTile(lat, lon, zoom)
+        val placements = WebMercatorMath.computeCenteredTileMosaic(lat, lon, zoom, sizePx)
+
+        assertEquals(4, placements.size)
+        val minLeft = placements.minOf { it.leftPx }
+        val maxRight = placements.maxOf { it.rightPx }
+        val minTop = placements.minOf { it.topPx }
+        val maxBottom = placements.maxOf { it.bottomPx }
+
+        assertTrue("Mosaic must cover left edge", minLeft <= 0.001f)
+        assertTrue("Mosaic must cover right edge", maxRight >= sizePx - 0.001f)
+        assertTrue("Mosaic must cover top edge", minTop <= 0.001f)
+        assertTrue("Mosaic must cover bottom edge", maxBottom >= sizePx - 0.001f)
+
+        // Verify exact coordinate lands on exact center pixel (sizePx / 2, sizePx / 2)
+        val containing = placements.first {
+            it.tileX == kotlin.math.floor(exactX).toInt() && it.tileY == kotlin.math.floor(exactY).toInt()
+        }
+        val fracX = (exactX - containing.tileX).toFloat()
+        val fracY = (exactY - containing.tileY).toFloat()
+        val targetX = containing.leftPx + fracX * sizePx
+        val targetY = containing.topPx + fracY * sizePx
+        assertEquals(sizePx / 2f, targetX, 0.01f)
+        assertEquals(sizePx / 2f, targetY, 0.01f)
     }
 
     @Test

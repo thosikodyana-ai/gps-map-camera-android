@@ -28,6 +28,8 @@ import com.example.stamp.BitmapStampRenderer
 import com.example.stamp.MapTileFetcher
 import com.example.storage.ExifInspectionReport
 import com.example.storage.MediaStoreExifSaver
+import com.example.update.AppUpdateChecker
+import com.example.update.AppUpdateUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -49,6 +51,7 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
     private val database = AppDatabase.getInstance(application)
     private val repository = PhotoHistoryRepository(database.stampedPhotoDao())
     private val locationEngine = LocationAndCompassEngine(application)
+    private val updateChecker = AppUpdateChecker()
     val mapTileFetcher = MapTileFetcher(application)
 
     val historyPhotos: StateFlow<List<StampedPhotoEntity>> = repository.allPhotos
@@ -98,8 +101,13 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
     private val _selectedPhotoExif = MutableStateFlow<ExifInspectionReport?>(null)
     val selectedPhotoExif: StateFlow<ExifInspectionReport?> = _selectedPhotoExif.asStateFlow()
 
+    private val _updateUiState = MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle)
+    val updateUiState: StateFlow<AppUpdateUiState> = _updateUiState.asStateFlow()
+
     private var locationCollectionJob: Job? = null
     private var previewBakeJob: Job? = null
+    private var miniMapFetchJob: Job? = null
+    private var updateCheckJob: Job? = null
     private var lastMapLat: Double = Double.NaN
     private var lastMapLon: Double = Double.NaN
     private var lastMapSatellite: Boolean? = null
@@ -110,6 +118,22 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
         startLiveClockTicker()
         startCompassAndMagneticObserver()
         refreshMiniMap(force = true)
+        checkForAppUpdate(silent = true)
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            if (!silent) {
+                _updateUiState.value = AppUpdateUiState.Checking
+            }
+            val result = updateChecker.checkForUpdate()
+            if (silent && result is AppUpdateUiState.Error) {
+                // Don't disrupt the user with an error badge on silent background check when offline
+                return@launch
+            }
+            _updateUiState.value = result
+        }
     }
 
     private fun loadSavedLocationProfileFromDatabase() {
@@ -256,8 +280,8 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
         val loc = _locationState.value
         val isSatellite = _styleConfig.value.effectiveSatelliteMap
         if (!force && !lastMapLat.isNaN() &&
-            abs(loc.latitude - lastMapLat) < 0.0003 &&
-            abs(loc.longitude - lastMapLon) < 0.0003 &&
+            abs(loc.latitude - lastMapLat) < 0.00005 &&
+            abs(loc.longitude - lastMapLon) < 0.00005 &&
             lastMapSatellite == isSatellite
         ) {
             return
@@ -266,7 +290,8 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
         lastMapLon = loc.longitude
         lastMapSatellite = isSatellite
 
-        viewModelScope.launch {
+        miniMapFetchJob?.cancel()
+        miniMapFetchJob = viewModelScope.launch {
             val mapBmp = mapTileFetcher.getMiniMapBitmap(
                 latitude = loc.latitude,
                 longitude = loc.longitude,

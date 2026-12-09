@@ -200,6 +200,7 @@ private val presetLocations = listOf(
 fun LocationEditModalSheet(
     location: LocationMetadata,
     mapTileFetcher: MapTileFetcher,
+    initialIsSatellite: Boolean = false,
     onReverseGeocodeRequest: suspend (Double, Double) -> GeocodedAddressParts?,
     onSearchPlacesRequest: suspend (String) -> List<PlaceSearchResult> = { emptyList() },
     onRequestMyGpsLocation: suspend () -> Pair<Double, Double>?,
@@ -850,6 +851,7 @@ fun LocationEditModalSheet(
             initialLongitude = startLon,
             initialAddress = location.fullAddress,
             mapTileFetcher = mapTileFetcher,
+            initialIsSatellite = initialIsSatellite,
             onReverseGeocodeRequest = onReverseGeocodeRequest,
             onSearchPlacesRequest = onSearchPlacesRequest,
             onRequestMyGpsLocation = onRequestMyGpsLocation,

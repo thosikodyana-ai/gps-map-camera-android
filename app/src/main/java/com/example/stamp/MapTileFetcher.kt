@@ -9,9 +9,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,6 +31,15 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sinh
 import kotlin.math.tan
+
+data class TileDrawPlacement(
+    val tileX: Int,
+    val tileY: Int,
+    val leftPx: Float,
+    val topPx: Float,
+    val rightPx: Float,
+    val bottomPx: Float
+)
 
 object WebMercatorMath {
     fun latLonToExactTile(latitude: Double, longitude: Double, zoom: Int): Pair<Double, Double> {
@@ -47,13 +60,59 @@ object WebMercatorMath {
         val normalizedLon = (((lonDeg + 180.0) % 360.0 + 360.0) % 360.0) - 180.0
         return Pair(latDeg, normalizedLon)
     }
+
+    /**
+     * Computes exact 2x2 tile placements so that (latitude, longitude) is positioned
+     * at the exact center pixel (sizePx / 2f, sizePx / 2f) of the rendered mini-map.
+     */
+    fun computeCenteredTileMosaic(
+        latitude: Double,
+        longitude: Double,
+        zoom: Int,
+        sizePx: Int,
+        tileDrawSizePx: Float = sizePx.toFloat()
+    ): List<TileDrawPlacement> {
+        val (exactX, exactY) = latLonToExactTile(latitude, longitude, zoom)
+        val n = 1 shl zoom
+        val centerTileX = floor(exactX).toInt()
+        val centerTileY = floor(exactY).toInt()
+        val fracX = exactX - centerTileX
+        val fracY = exactY - centerTileY
+
+        val dxList = if (fracX < 0.5) listOf(-1, 0) else listOf(0, 1)
+        val dyList = if (fracY < 0.5) listOf(-1, 0) else listOf(0, 1)
+
+        val halfSize = sizePx * 0.5
+        val placements = ArrayList<TileDrawPlacement>(4)
+        for (dx in dxList) {
+            for (dy in dyList) {
+                val rawTx = centerTileX + dx
+                val rawTy = centerTileY + dy
+                if (rawTy < 0 || rawTy >= n) continue
+                val wrappedTx = ((rawTx % n) + n) % n
+                val left = (halfSize + (rawTx - exactX) * tileDrawSizePx).toFloat()
+                val top = (halfSize + (rawTy - exactY) * tileDrawSizePx).toFloat()
+                placements.add(
+                    TileDrawPlacement(
+                        tileX = wrappedTx,
+                        tileY = rawTy,
+                        leftPx = left,
+                        topPx = top,
+                        rightPx = left + tileDrawSizePx,
+                        bottomPx = top + tileDrawSizePx
+                    )
+                )
+            }
+        }
+        return placements
+    }
 }
 
 class MapTileFetcher(private val context: Context) {
 
     private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private val memoryCache = ConcurrentHashMap<String, Bitmap>()
@@ -65,30 +124,64 @@ class MapTileFetcher(private val context: Context) {
         streetHint: String = "",
         sizePx: Int = 280
     ): Bitmap = withContext(Dispatchers.IO) {
-        val zoom = 16
-        val (exactX, exactY) = WebMercatorMath.latLonToExactTile(latitude, longitude, zoom)
-        val n = 2.0.pow(zoom.toDouble()).toInt()
+        // Stitch a pixel-accurate 2x2 mosaic centered on exact (latitude, longitude) at zoom 17
+        // so the red pin tip lands directly on the selected house/building instead of the tile center.
+        var placedTiles = fetchCenteredMosaic(
+            latitude = latitude,
+            longitude = longitude,
+            zoom = 17,
+            isSatellite = isSatellite,
+            sizePx = sizePx
+        )
+        if (placedTiles.none { it.second != null }) {
+            // Fallback to zoom 16 if zoom 17 imagery is unavailable for a remote coordinate
+            placedTiles = fetchCenteredMosaic(
+                latitude = latitude,
+                longitude = longitude,
+                zoom = 16,
+                isSatellite = isSatellite,
+                sizePx = sizePx
+            )
+        }
 
-        val tileX = floor(exactX).toInt().coerceIn(0, n - 1)
-        val tileY = floor(exactY).toInt().coerceIn(0, n - 1)
-
-        val rawTile = fetchRawTile(zoom, tileX, tileY, isSatellite)
         if (isSatellite) {
             renderTemplate1SatelliteMiniMap(
-                baseTile = rawTile,
+                placedTiles = placedTiles,
                 sizePx = sizePx,
                 latitude = latitude,
                 longitude = longitude
             )
         } else {
             renderTemplate2StreetMiniMap(
-                baseTile = rawTile,
+                placedTiles = placedTiles,
                 sizePx = sizePx,
                 latitude = latitude,
                 longitude = longitude,
                 streetHint = streetHint
             )
         }
+    }
+
+    private suspend fun fetchCenteredMosaic(
+        latitude: Double,
+        longitude: Double,
+        zoom: Int,
+        isSatellite: Boolean,
+        sizePx: Int
+    ): List<Pair<TileDrawPlacement, Bitmap?>> = coroutineScope {
+        val placements = WebMercatorMath.computeCenteredTileMosaic(
+            latitude = latitude,
+            longitude = longitude,
+            zoom = zoom,
+            sizePx = sizePx,
+            tileDrawSizePx = sizePx.toFloat()
+        )
+        placements.map { placement ->
+            async(Dispatchers.IO) {
+                val bmp = fetchRawTile(zoom, placement.tileX, placement.tileY, isSatellite)
+                placement to bmp
+            }
+        }.awaitAll()
     }
 
     suspend fun fetchTileForInteractiveMap(
@@ -145,37 +238,48 @@ class MapTileFetcher(private val context: Context) {
 
     /**
      * Renders the exact Mini-Map style of Reference Image 1 (Brebes Satellite):
-     * - Aerial satellite terrain texture
-     * - Proportional red teardrop pin in the exact center (pinHeight = mapHeight * 0.25f)
+     * - Pixel-centered 2x2 aerial satellite tile mosaic aligned on exact (latitude, longitude)
+     * - Proportional red teardrop pin whose tip points at the exact center (sizePx * 0.50f)
      * - Clean flat white "Google" logo at the bottom center with ~4dp bottom margin (no rough stroke)
      */
     private fun renderTemplate1SatelliteMiniMap(
-        baseTile: Bitmap?,
+        placedTiles: List<Pair<TileDrawPlacement, Bitmap?>>,
         sizePx: Int,
         latitude: Double,
         longitude: Double
     ): Bitmap {
         val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        if (baseTile != null) {
-            canvas.drawBitmap(
-                baseTile,
-                Rect(0, 0, baseTile.width, baseTile.height),
-                Rect(0, 0, sizePx, sizePx),
-                paint
-            )
+        val hasAnyTile = placedTiles.any { it.second != null && !it.second!!.isRecycled }
+        if (hasAnyTile) {
+            canvas.drawColor(Color.rgb(34, 52, 38))
+            for ((placement, bmp) in placedTiles) {
+                if (bmp != null && !bmp.isRecycled) {
+                    canvas.drawBitmap(
+                        bmp,
+                        Rect(0, 0, bmp.width, bmp.height),
+                        RectF(
+                            placement.leftPx,
+                            placement.topPx,
+                            placement.rightPx + 0.75f,
+                            placement.bottomPx + 0.75f
+                        ),
+                        paint
+                    )
+                }
+            }
         } else {
             drawProceduralSatelliteTerrain(canvas, sizePx, latitude, longitude)
         }
 
-        // Red Teardrop Pin centered on map (pinHeight = mapHeight * 0.25f)
+        // Red Teardrop Pin whose TIP lands on exact coordinate center (sizePx * 0.50f, sizePx * 0.50f)
         val pinHeight = sizePx * 0.25f
         drawTeardropMapPin(
             canvas = canvas,
             centerX = sizePx * 0.50f,
-            tipY = sizePx * 0.50f + pinHeight * 0.30f,
+            tipY = sizePx * 0.50f,
             pinHeight = pinHeight
         )
 
@@ -198,12 +302,12 @@ class MapTileFetcher(private val context: Context) {
 
     /**
      * Renders the exact Mini-Map style of Reference Image 2 (Street Map + Multicolored Google):
-     * - Light street map background with building blocks, blue-gray avenues & angled street labels
-     * - Proportional red teardrop pin in center (pinHeight = mapHeight * 0.25f)
+     * - Pixel-centered 2x2 light street map tile mosaic aligned on exact (latitude, longitude)
+     * - Proportional red teardrop pin whose tip points at exact center (sizePx * 0.50f)
      * - Multicolored "Google" logo at the bottom with 4dp-equivalent bottom margin
      */
     private fun renderTemplate2StreetMiniMap(
-        baseTile: Bitmap?,
+        placedTiles: List<Pair<TileDrawPlacement, Bitmap?>>,
         sizePx: Int,
         latitude: Double,
         longitude: Double,
@@ -211,25 +315,36 @@ class MapTileFetcher(private val context: Context) {
     ): Bitmap {
         val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        if (baseTile != null) {
-            canvas.drawBitmap(
-                baseTile,
-                Rect(0, 0, baseTile.width, baseTile.height),
-                Rect(0, 0, sizePx, sizePx),
-                paint
-            )
+        val hasAnyTile = placedTiles.any { it.second != null && !it.second!!.isRecycled }
+        if (hasAnyTile) {
+            canvas.drawColor(Color.rgb(241, 243, 244))
+            for ((placement, bmp) in placedTiles) {
+                if (bmp != null && !bmp.isRecycled) {
+                    canvas.drawBitmap(
+                        bmp,
+                        Rect(0, 0, bmp.width, bmp.height),
+                        RectF(
+                            placement.leftPx,
+                            placement.topPx,
+                            placement.rightPx + 0.75f,
+                            placement.bottomPx + 0.75f
+                        ),
+                        paint
+                    )
+                }
+            }
         } else {
             drawProceduralLightStreetMap(canvas, sizePx, latitude, longitude, streetHint)
         }
 
-        // Red Teardrop Pin in center (pinHeight = mapHeight * 0.25f)
+        // Red Teardrop Pin whose TIP lands on exact coordinate center (sizePx * 0.50f, sizePx * 0.50f)
         val pinHeight = sizePx * 0.25f
         drawTeardropMapPin(
             canvas = canvas,
             centerX = sizePx * 0.50f,
-            tipY = sizePx * 0.50f + pinHeight * 0.30f,
+            tipY = sizePx * 0.50f,
             pinHeight = pinHeight
         )
 

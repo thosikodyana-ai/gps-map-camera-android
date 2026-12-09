@@ -14,4 +14,8 @@
     <string name="share_photo_button">Bagikan Foto</string>
     <string name="retake_button">Ulangi</string>
     <string name="sample_photo_button">Foto Uji Lapangan</string>
+    <string name="check_app_update_desc">Cek Pembaruan Aplikasi</string>
+    <string name="update_dialog_title">Pembaruan Aplikasi</string>
+    <string name="download_update_apk_button">Unduh APK Pembaruan</string>
+    <string name="recheck_update_button">Cek Ulang</string>
 </resources>

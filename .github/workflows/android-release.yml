@@ -90,10 +90,10 @@ jobs:
           body: |
             ## GPS Map Camera v1.1.${{ github.run_number }}
             ### Pembaruan Terbaru:
-            - **Perbaikan Input Koordinat Manual & Reverse Geocode Formulir**: Mendukung desimal koma (`,`) maupun titik (`.`) pada input Latitude/Longitude, tombol *Ambil Alamat Otomatis dari Koordinat* langsung menggunakan angka yang diketik di formulir (dengan indikator loading & status), serta mencegah ketikan form tertimpa GPS latar belakang.
-            - **Perbaikan Penyimpanan Lokasi Manual (OK)**: Lokasi yang dipilih secara manual di peta langsung tersimpan permanen ke state utama dan database Room tanpa tertimpa lokasi lama atau sensor kompas.
-            - **Perbaikan Layering & Z-Index Modal Peta**: Struktur 4 bagian (`Header`, `Search Section`, `Map Section` dengan `clipToBounds`, dan `Selected Location Panel`) memastikan peta tidak lagi menutupi kolom pencarian.
-            - **Proporsi Stamp Presisi & Rotasi Foto Manual**: Ukuran mini-map persegi 1:1 dan kartu teks adaptif Portrait/Landscape serta fitur Putar Foto 90° di layar pratinjau.
+            - **Perbaikan Akurasi Titik Mini-Map (Sub-Piksel Zoom 17)**: Mini-map kini menggabungkan 2×2 tile peta tepat berpusat pada koordinat pilihan Anda dan menyelaraskan ujung pin merah di titik tengah (50%, 50%) sehingga akurat tepat di atas bangunan pilihan.
+            - **Fitur Cek Pembaruan di Dalam Aplikasi**: Pengguna dapat mengecek ketersediaan versi baru secara otomatis maupun manual lewat tombol pembaruan di bar atas dan langsung mengunduh APK terbaru tanpa harus membuka GitHub.
+            - **Sinkronisasi Layer Peta Manual**: Pemilih lokasi di peta otomatis mengikuti layer aktif stempel (Satelit/Jalan) dengan titik bidik presisi di bawah ujung pin.
+            - **Perbaikan Input Koordinat Manual & Reverse Geocode**: Mendukung desimal koma (`,`) maupun titik (`.`) pada input Latitude/Longitude dan tombol *Ambil Alamat Otomatis dari Koordinat* langsung menggunakan nilai formulir aktif.
           files: release-artifacts/*.apk
           draft: false
           prerelease: false

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
@@ -94,6 +95,7 @@ import com.example.model.FlashModeOption
 import com.example.model.LocationSource
 import com.example.model.StampPosition
 import com.example.model.StampTemplate
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.InteractiveMapPickerDialog
 import com.example.ui.components.LiveStampOverlayCard
 import com.example.ui.components.LocationEditModalSheet
@@ -110,6 +112,7 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.TacticalHudOverlay
 import com.example.ui.theme.TacticalSurface
 import com.example.ui.theme.TextSecondary
+import com.example.update.AppUpdateUiState
 import com.example.viewmodel.CameraStampViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -138,12 +141,14 @@ fun GpsMapCameraScreen(
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
     val historyPhotos by viewModel.historyPhotos.collectAsStateWithLifecycle()
     val selectedPhotoExif by viewModel.selectedPhotoExif.collectAsStateWithLifecycle()
+    val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
 
     var showTimeModal by remember { mutableStateOf(false) }
     var showLocationModal by remember { mutableStateOf(false) }
     var showDirectMapPickerModal by remember { mutableStateOf(false) }
     var showStyleModal by remember { mutableStateOf(false) }
     var showHistoryModal by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var showShutterFlash by remember { mutableStateOf(false) }
 
     var hasCameraPermission by remember {
@@ -263,9 +268,10 @@ fun GpsMapCameraScreen(
 
     BackHandler(
         enabled = showTimeModal || showLocationModal || showDirectMapPickerModal ||
-            showStyleModal || showHistoryModal
+            showStyleModal || showHistoryModal || showUpdateDialog
     ) {
         when {
+            showUpdateDialog -> showUpdateDialog = false
             showDirectMapPickerModal -> showDirectMapPickerModal = false
             showTimeModal -> showTimeModal = false
             showLocationModal -> showLocationModal = false
@@ -294,10 +300,17 @@ fun GpsMapCameraScreen(
                 isManualLocation = locationState.isManualLocation,
                 locationSource = locationState.locationSource,
                 accuracyMeters = locationState.accuracyMeters,
+                hasUpdateAvailable = updateUiState is AppUpdateUiState.UpdateAvailable,
                 onToggleAspectRatio = viewModel::toggleAspectRatio,
                 onCycleFlash = viewModel::cycleFlashMode,
                 onSwitchCamera = viewModel::toggleCameraFacing,
-                onLocationPillClick = { showLocationModal = true }
+                onLocationPillClick = { showLocationModal = true },
+                onCheckUpdateClick = {
+                    showUpdateDialog = true
+                    if (updateUiState !is AppUpdateUiState.Checking) {
+                        viewModel.checkForAppUpdate(silent = false)
+                    }
+                }
             )
 
             // 2. Center Camera Viewfinder + Live Stamp Overlay + Floating "Edit Waktu" & "Peta" Buttons
@@ -513,6 +526,7 @@ fun GpsMapCameraScreen(
         LocationEditModalSheet(
             location = locationState,
             mapTileFetcher = viewModel.mapTileFetcher,
+            initialIsSatellite = styleConfig.effectiveSatelliteMap,
             onReverseGeocodeRequest = viewModel::reverseGeocodeCoordinates,
             onSearchPlacesRequest = viewModel::searchPlacesOnMap,
             onRequestMyGpsLocation = viewModel::requestOneShotMyGpsLocation,
@@ -528,6 +542,7 @@ fun GpsMapCameraScreen(
             initialLongitude = locationState.longitude,
             initialAddress = locationState.fullAddress,
             mapTileFetcher = viewModel.mapTileFetcher,
+            initialIsSatellite = styleConfig.effectiveSatelliteMap,
             onReverseGeocodeRequest = viewModel::reverseGeocodeCoordinates,
             onSearchPlacesRequest = viewModel::searchPlacesOnMap,
             onRequestMyGpsLocation = viewModel::requestOneShotMyGpsLocation,
@@ -593,6 +608,19 @@ fun GpsMapCameraScreen(
         )
     }
 
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            updateState = updateUiState,
+            onCheckAgain = { viewModel.checkForAppUpdate(silent = false) },
+            onDismiss = { showUpdateDialog = false },
+            onDownloadStarted = { msg ->
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        )
+    }
+
     previewStampedBitmap?.let { stampedBmp ->
         StampedPreviewModal(
             stampedBitmap = stampedBmp,
@@ -620,17 +648,19 @@ private fun TopCameraControlBar(
     isManualLocation: Boolean,
     locationSource: String,
     accuracyMeters: Float,
+    hasUpdateAvailable: Boolean,
     onToggleAspectRatio: () -> Unit,
     onCycleFlash: () -> Unit,
     onSwitchCamera: () -> Unit,
-    onLocationPillClick: () -> Unit
+    onLocationPillClick: () -> Unit,
+    onCheckUpdateClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         // Left: GPS / Manual Map Status Pill
         Surface(
@@ -647,7 +677,7 @@ private fun TopCameraControlBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Icon(
                     imageVector = if (locationSource == LocationSource.MANUAL_MAP) {
@@ -657,9 +687,9 @@ private fun TopCameraControlBar(
                     },
                     contentDescription = null,
                     tint = if (isManualLocation) SignalAmber else GpsEmerald,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = when {
                         locationSource == LocationSource.MANUAL_MAP -> "MAP MANUAL"
@@ -669,17 +699,45 @@ private fun TopCameraControlBar(
                     },
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     color = Color.White
                 )
             }
         }
 
-        // Right: Aspect Ratio (4:3 / 16:9), Flash Mode, Camera Lens Switch
+        // Right: Update Check, Aspect Ratio (4:3 / 16:9), Flash Mode, Camera Lens Switch
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            IconButton(
+                onClick = onCheckUpdateClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(TacticalSurface)
+                    .border(
+                        1.dp,
+                        if (hasUpdateAvailable) SignalAmber else BorderSubtle,
+                        CircleShape
+                    )
+                    .testTag("check_update_button")
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (hasUpdateAvailable) {
+                            Badge(containerColor = SignalAmber)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SystemUpdate,
+                        contentDescription = stringResource(R.string.check_app_update_desc),
+                        tint = if (hasUpdateAvailable) SignalAmber else GpsEmerald
+                    )
+                }
+            }
+
             Surface(
                 color = TacticalSurface,
                 shape = RoundedCornerShape(50),
@@ -690,20 +748,20 @@ private fun TopCameraControlBar(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.AspectRatio,
                         contentDescription = stringResource(R.string.toggle_aspect_ratio_desc),
                         tint = SignalAmber,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = aspectRatio.label,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         color = Color.White
                     )
                 }
