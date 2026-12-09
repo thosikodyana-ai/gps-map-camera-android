@@ -25,6 +25,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -74,8 +75,8 @@ class LocationAndCompassEngine(private val context: Context) {
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
             .build()
     }
 
@@ -278,10 +279,9 @@ class LocationAndCompassEngine(private val context: Context) {
     }
 
     private fun parseCoordinateQuery(query: String): Pair<Double, Double>? {
-        val parts = query.split(",", ";", " ").map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.size != 2) return null
-        val lat = parts[0].toDoubleOrNull() ?: return null
-        val lon = parts[1].toDoubleOrNull() ?: return null
+        val match = COORDINATE_QUERY_REGEX.matchEntire(query) ?: return null
+        val lat = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+        val lon = match.groupValues[2].replace(',', '.').toDoubleOrNull() ?: return null
         if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
         return Pair(lat, lon)
     }
@@ -370,11 +370,23 @@ class LocationAndCompassEngine(private val context: Context) {
 
     suspend fun reverseGeocode(latitude: Double, longitude: Double): GeocodedAddressParts? =
         withContext(Dispatchers.IO) {
-            val androidResult = reverseGeocodeViaAndroid(latitude, longitude)
-            if (androidResult != null) return@withContext androidResult
+            val androidResult = withTimeoutOrNull(5000L) {
+                reverseGeocodeViaAndroid(latitude, longitude)
+            }
+            if (androidResult != null && androidResult.hasMeaningfulDetails()) {
+                return@withContext androidResult
+            }
 
-            reverseGeocodeViaNominatim(latitude, longitude)
+            reverseGeocodeViaNominatim(latitude, longitude) ?: androidResult
         }
+
+    private fun GeocodedAddressParts.hasMeaningfulDetails(): Boolean {
+        return street.isNotBlank() ||
+            subLocality.isNotBlank() ||
+            locality.isNotBlank() ||
+            city.isNotBlank() ||
+            province.isNotBlank()
+    }
 
     private suspend fun reverseGeocodeViaAndroid(latitude: Double, longitude: Double): GeocodedAddressParts? {
         if (!Geocoder.isPresent()) return null
@@ -467,8 +479,10 @@ class LocationAndCompassEngine(private val context: Context) {
 
         val village = addrObj.optString("village")
             .ifBlank { addrObj.optString("suburb") }
+            .ifBlank { addrObj.optString("quarter") }
             .ifBlank { addrObj.optString("hamlet") }
         val district = addrObj.optString("city_district")
+            .ifBlank { addrObj.optString("subdistrict") }
             .ifBlank { addrObj.optString("municipality") }
             .ifBlank { addrObj.optString("county") }
         val city = addrObj.optString("city")
@@ -492,6 +506,10 @@ class LocationAndCompassEngine(private val context: Context) {
     }
 
     companion object {
+        private val COORDINATE_QUERY_REGEX = Regex(
+            """^\s*([-+]?\d+(?:[.,]\d+)?)\s*°?\s*(?:[,;\s]+)\s*([-+]?\d+(?:[.,]\d+)?)\s*°?\s*$"""
+        )
+
         private val offlineIndonesianPlaces = listOf(
             PlaceSearchResult(
                 title = "Procot, Kecamatan Slawi, Tegal",

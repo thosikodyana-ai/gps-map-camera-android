@@ -90,9 +90,9 @@ jobs:
           body: |
             ## GPS Map Camera v1.1.${{ github.run_number }}
             ### Pembaruan Terbaru:
+            - **Perbaikan Input Koordinat Manual & Reverse Geocode Formulir**: Mendukung desimal koma (`,`) maupun titik (`.`) pada input Latitude/Longitude, tombol *Ambil Alamat Otomatis dari Koordinat* langsung menggunakan angka yang diketik di formulir (dengan indikator loading & status), serta mencegah ketikan form tertimpa GPS latar belakang.
             - **Perbaikan Penyimpanan Lokasi Manual (OK)**: Lokasi yang dipilih secara manual di peta langsung tersimpan permanen ke state utama dan database Room tanpa tertimpa lokasi lama atau sensor kompas.
             - **Perbaikan Layering & Z-Index Modal Peta**: Struktur 4 bagian (`Header`, `Search Section`, `Map Section` dengan `clipToBounds`, dan `Selected Location Panel`) memastikan peta tidak lagi menutupi kolom pencarian.
-            - **Penghapusan Tombol Preset Lokasi**: Menghapus tombol preset referensi (*Brebes*, *Slawi/Tegal*, *Moskva*) di bawah kolom pencarian.
             - **Proporsi Stamp Presisi & Rotasi Foto Manual**: Ukuran mini-map persegi 1:1 dan kartu teks adaptif Portrait/Landscape serta fitur Putar Foto 90° di layar pratinjau.
           files: release-artifacts/*.apk
           draft: false

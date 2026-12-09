@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -50,14 +51,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.LocationMetadata
@@ -79,7 +83,49 @@ import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.TacticalSurface
 import com.example.ui.theme.TacticalSurfaceVariant
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val COORDINATE_PAIR_PASTE_REGEX = Regex(
+    """^\s*([-+]?\d+(?:[.,]\d+)?)\s*°?\s*(?:[,;\s]+)\s*([-+]?\d+(?:[.,]\d+)?)\s*°?\s*$"""
+)
+
+/**
+ * Parses coordinate or altitude input accepting both dot ('.') and comma (',') decimal separators
+ * (common on Indonesian/European locale keyboards, e.g. "-7,0749070" -> -7.074907).
+ */
+internal fun parseCoordinateInput(raw: String): Double? {
+    val cleaned = raw.trim()
+        .replace("°", "")
+        .replace(" ", "")
+    if (cleaned.isEmpty()) return null
+
+    val normalized = when {
+        cleaned.contains(',') && !cleaned.contains('.') -> cleaned.replace(',', '.')
+        cleaned.contains(',') && cleaned.contains('.') -> {
+            val lastComma = cleaned.lastIndexOf(',')
+            val lastDot = cleaned.lastIndexOf('.')
+            if (lastComma > lastDot) {
+                cleaned.replace(".", "").replace(',', '.')
+            } else {
+                cleaned.replace(",", "")
+            }
+        }
+        else -> cleaned
+    }
+    return normalized.toDoubleOrNull()?.takeUnless { it.isNaN() || it.isInfinite() }
+}
+
+internal fun tryExtractPastedCoordinatePair(raw: String): Pair<String, String>? {
+    val match = COORDINATE_PAIR_PASTE_REGEX.matchEntire(raw) ?: return null
+    val first = match.groupValues[1]
+    val second = match.groupValues[2]
+    val lat = parseCoordinateInput(first) ?: return null
+    val lon = parseCoordinateInput(second) ?: return null
+    if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+    return Pair(first.replace(',', '.'), second.replace(',', '.'))
+}
 
 private data class PresetReferenceLocation(
     val label: String,
@@ -176,41 +222,35 @@ fun LocationEditModalSheet(
         projectNote: String,
         customFullAddressOverride: String
     ) -> Unit,
-    onTriggerReverseGeocode: () -> Unit
+    onTriggerReverseGeocode: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
 
-    // Key form state on coordinate & address identity ONLY (excluding 400ms compass/magnetic sensor ticks)
-    val locationIdentityKey = remember(
-        location.latitude,
-        location.longitude,
-        location.isManualLocation,
-        location.locationSource,
-        location.fullAddress,
-        location.projectNote
-    ) {
-        "${location.latitude}_${location.longitude}_${location.isManualLocation}_${location.locationSource}_${location.fullAddress}_${location.projectNote}"
-    }
-
-    var isManual by remember(locationIdentityKey) { mutableStateOf(location.isManualLocation) }
-    var locationSource by remember(locationIdentityKey) { mutableStateOf(location.locationSource) }
-    var latText by remember(locationIdentityKey) { mutableStateOf(location.latitude.toString()) }
-    var lonText by remember(locationIdentityKey) { mutableStateOf(location.longitude.toString()) }
-    var altText by remember(locationIdentityKey) { mutableStateOf(location.altitudeMeters.toString()) }
-    var plusCode by remember(locationIdentityKey) { mutableStateOf(location.plusCode) }
-    var street by remember(locationIdentityKey) { mutableStateOf(location.street) }
-    var subLocality by remember(locationIdentityKey) { mutableStateOf(location.subLocality) }
-    var locality by remember(locationIdentityKey) { mutableStateOf(location.locality) }
-    var city by remember(locationIdentityKey) { mutableStateOf(location.city) }
-    var province by remember(locationIdentityKey) { mutableStateOf(location.province) }
-    var postalCode by remember(locationIdentityKey) { mutableStateOf(location.postalCode) }
-    var country by remember(locationIdentityKey) { mutableStateOf(location.country) }
-    var showCountryFlag by remember(locationIdentityKey) { mutableStateOf(location.showCountryFlag) }
-    var projectNote by remember(locationIdentityKey) { mutableStateOf(location.projectNote) }
-    var customFullAddressOverride by remember(locationIdentityKey) {
+    // Initialize form state once per modal opening so background GPS ticks never overwrite user edits
+    var isManual by remember { mutableStateOf(location.isManualLocation) }
+    var locationSource by remember { mutableStateOf(location.locationSource) }
+    var latText by remember { mutableStateOf(location.latitude.toString()) }
+    var lonText by remember { mutableStateOf(location.longitude.toString()) }
+    var altText by remember { mutableStateOf(location.altitudeMeters.toString()) }
+    var plusCode by remember { mutableStateOf(location.plusCode) }
+    var street by remember { mutableStateOf(location.street) }
+    var subLocality by remember { mutableStateOf(location.subLocality) }
+    var locality by remember { mutableStateOf(location.locality) }
+    var city by remember { mutableStateOf(location.city) }
+    var province by remember { mutableStateOf(location.province) }
+    var postalCode by remember { mutableStateOf(location.postalCode) }
+    var country by remember { mutableStateOf(location.country) }
+    var showCountryFlag by remember { mutableStateOf(location.showCountryFlag) }
+    var projectNote by remember { mutableStateOf(location.projectNote) }
+    var customFullAddressOverride by remember {
         mutableStateOf(location.customFullAddressOverride)
     }
 
+    var isReverseGeocoding by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isStatusError by remember { mutableStateOf(false) }
     var showInteractiveMapPicker by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -375,10 +415,17 @@ fun LocationEditModalSheet(
             ) {
                 OutlinedTextField(
                     value = latText,
-                    onValueChange = {
-                        latText = it
+                    onValueChange = { incoming ->
+                        val pair = tryExtractPastedCoordinatePair(incoming)
+                        if (pair != null) {
+                            latText = pair.first
+                            lonText = pair.second
+                        } else {
+                            latText = incoming
+                        }
                         isManual = true
                         if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
+                        statusMessage = null
                     },
                     label = { Text("Latitude") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -389,10 +436,17 @@ fun LocationEditModalSheet(
                 )
                 OutlinedTextField(
                     value = lonText,
-                    onValueChange = {
-                        lonText = it
+                    onValueChange = { incoming ->
+                        val pair = tryExtractPastedCoordinatePair(incoming)
+                        if (pair != null) {
+                            latText = pair.first
+                            lonText = pair.second
+                        } else {
+                            lonText = incoming
+                        }
                         isManual = true
                         if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
+                        statusMessage = null
                     },
                     label = { Text("Longitude") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -424,7 +478,10 @@ fun LocationEditModalSheet(
             ) {
                 OutlinedTextField(
                     value = plusCode,
-                    onValueChange = { plusCode = it },
+                    onValueChange = {
+                        plusCode = it
+                        isManual = true
+                    },
                     label = { Text("Plus Code (mis. 427p+2cv)") },
                     singleLine = true,
                     modifier = Modifier
@@ -433,12 +490,23 @@ fun LocationEditModalSheet(
                 )
                 OutlinedButton(
                     onClick = {
-                        val lat = latText.toDoubleOrNull() ?: location.latitude
-                        val lon = lonText.toDoubleOrNull() ?: location.longitude
+                        val lat = parseCoordinateInput(latText)
+                        val lon = parseCoordinateInput(lonText)
+                        if (lat == null || lat !in -90.0..90.0 || lon == null || lon !in -180.0..180.0) {
+                            isStatusError = true
+                            statusMessage = "Koordinat tidak valid. Contoh: -7.074907 dan 109.027418"
+                            return@OutlinedButton
+                        }
                         plusCode = PlusCodeGenerator.generateShortPlusCode(lat, lon)
+                        isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
+                        isStatusError = false
+                        statusMessage = "Plus Code diperbarui: $plusCode"
                     },
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.height(54.dp)
+                    modifier = Modifier
+                        .height(54.dp)
+                        .testTag("auto_plus_code_button")
                 ) {
                     Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = SignalAmber)
                     Spacer(modifier = Modifier.width(4.dp))
@@ -449,13 +517,108 @@ fun LocationEditModalSheet(
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
-                onClick = onTriggerReverseGeocode,
+                onClick = {
+                    if (isReverseGeocoding) return@OutlinedButton
+                    focusManager.clearFocus()
+                    val parsedLat = parseCoordinateInput(latText)
+                    val parsedLon = parseCoordinateInput(lonText)
+                    if (parsedLat == null || parsedLat !in -90.0..90.0 ||
+                        parsedLon == null || parsedLon !in -180.0..180.0
+                    ) {
+                        isStatusError = true
+                        statusMessage = "Koordinat belum valid. Periksa Latitude (-90..90) & Longitude (-180..180)."
+                        return@OutlinedButton
+                    }
+
+                    // Immediately update Plus Code & mark manual override
+                    val computedPlusCode = PlusCodeGenerator.generateShortPlusCode(parsedLat, parsedLon)
+                    plusCode = computedPlusCode
+                    isManual = true
+                    if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
+                    isStatusError = false
+                    statusMessage = null
+                    isReverseGeocoding = true
+
+                    coroutineScope.launch {
+                        val parts = onReverseGeocodeRequest(parsedLat, parsedLon)
+                        isReverseGeocoding = false
+                        if (parts != null && (
+                                parts.street.isNotBlank() ||
+                                    parts.subLocality.isNotBlank() ||
+                                    parts.locality.isNotBlank() ||
+                                    parts.city.isNotBlank() ||
+                                    parts.province.isNotBlank() ||
+                                    parts.formattedAddress.isNotBlank()
+                                )
+                        ) {
+                            street = parts.street
+                            subLocality = parts.subLocality
+                            locality = parts.locality
+                            city = parts.city
+                            province = parts.province
+                            postalCode = parts.postalCode
+                            country = parts.country.ifBlank { "Indonesia" }
+                            val hasStructured = parts.street.isNotBlank() ||
+                                parts.locality.isNotBlank() ||
+                                parts.city.isNotBlank() ||
+                                parts.province.isNotBlank()
+                            customFullAddressOverride = if (hasStructured) "" else parts.formattedAddress
+                            isStatusError = false
+                            statusMessage = "Alamat berhasil diambil! Tekan 'Simpan Lokasi' di bawah untuk menerapkan."
+                        } else {
+                            isStatusError = true
+                            statusMessage = "Alamat otomatis tidak ditemukan (cek koneksi internet). Anda tetap bisa isi alamat manual lalu Simpan."
+                        }
+                    }
+                },
+                enabled = !isReverseGeocoding,
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("reverse_geocode_button")
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = null, tint = GpsEmerald)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Ambil Alamat Otomatis dari Koordinat (Reverse Geocode)", color = GpsEmerald)
+                if (isReverseGeocoding) {
+                    CircularProgressIndicator(
+                        color = GpsEmerald,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Mengambil alamat dari koordinat...",
+                        color = GpsEmerald,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    Icon(Icons.Default.MyLocation, contentDescription = null, tint = GpsEmerald)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Ambil Alamat Otomatis dari Koordinat",
+                        color = GpsEmerald,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            if (!statusMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = statusMessage!!,
+                    color = if (isStatusError) SignalAmber else GpsEmerald,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isStatusError) SignalAmber.copy(alpha = 0.12f)
+                            else GpsEmerald.copy(alpha = 0.12f)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("location_form_status_message")
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -467,6 +630,7 @@ fun LocationEditModalSheet(
                     street = it
                     customFullAddressOverride = ""
                     isManual = true
+                    if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                 },
                 label = { Text("Nama Jalan & Nomor") },
                 singleLine = true,
@@ -486,6 +650,7 @@ fun LocationEditModalSheet(
                         subLocality = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Kelurahan / Desa") },
                     singleLine = true,
@@ -497,6 +662,7 @@ fun LocationEditModalSheet(
                         locality = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Kecamatan") },
                     singleLine = true,
@@ -515,6 +681,7 @@ fun LocationEditModalSheet(
                         city = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Kota / Kabupaten") },
                     singleLine = true,
@@ -526,6 +693,7 @@ fun LocationEditModalSheet(
                         province = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Provinsi") },
                     singleLine = true,
@@ -545,6 +713,7 @@ fun LocationEditModalSheet(
                         postalCode = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Kode Pos") },
                     singleLine = true,
@@ -556,6 +725,7 @@ fun LocationEditModalSheet(
                         country = it
                         customFullAddressOverride = ""
                         isManual = true
+                        if (locationSource == LocationSource.GPS) locationSource = LocationSource.MANUAL_FORM
                     },
                     label = { Text("Negara") },
                     singleLine = true,
@@ -603,16 +773,43 @@ fun LocationEditModalSheet(
 
             Button(
                 onClick = {
-                    val parsedLat = latText.toDoubleOrNull()?.coerceIn(-90.0, 90.0) ?: location.latitude
-                    val parsedLon = lonText.toDoubleOrNull()?.coerceIn(-180.0, 180.0) ?: location.longitude
-                    val parsedAlt = altText.toDoubleOrNull() ?: location.altitudeMeters
+                    val parsedLat = parseCoordinateInput(latText)
+                    val parsedLon = parseCoordinateInput(lonText)
+                    if (parsedLat == null || parsedLat !in -90.0..90.0 ||
+                        parsedLon == null || parsedLon !in -180.0..180.0
+                    ) {
+                        isStatusError = true
+                        statusMessage = "Gagal simpan: Format Latitude/Longitude tidak valid."
+                        return@Button
+                    }
+
+                    val parsedAlt = parseCoordinateInput(altText) ?: location.altitudeMeters
+                    val coordsChanged = abs(parsedLat - location.latitude) > 1e-6 ||
+                        abs(parsedLon - location.longitude) > 1e-6
+                    val effectivePlusCode = if (plusCode.isBlank() || (coordsChanged && plusCode == location.plusCode)) {
+                        PlusCodeGenerator.generateShortPlusCode(parsedLat, parsedLon)
+                    } else {
+                        plusCode
+                    }
+                    val finalIsManual = isManual || coordsChanged ||
+                        street != location.street ||
+                        subLocality != location.subLocality ||
+                        locality != location.locality ||
+                        city != location.city ||
+                        province != location.province
+                    val finalSource = if (finalIsManual && locationSource == LocationSource.GPS) {
+                        LocationSource.MANUAL_FORM
+                    } else {
+                        locationSource
+                    }
+
                     onSaveLocation(
-                        isManual,
-                        locationSource,
+                        finalIsManual,
+                        finalSource,
                         parsedLat,
                         parsedLon,
                         parsedAlt,
-                        plusCode,
+                        effectivePlusCode,
                         street,
                         subLocality,
                         locality,
@@ -646,8 +843,8 @@ fun LocationEditModalSheet(
     }
 
     if (showInteractiveMapPicker) {
-        val startLat = latText.toDoubleOrNull()?.coerceIn(-85.0, 85.0) ?: location.latitude
-        val startLon = lonText.toDoubleOrNull()?.coerceIn(-180.0, 180.0) ?: location.longitude
+        val startLat = parseCoordinateInput(latText)?.coerceIn(-85.0, 85.0) ?: location.latitude
+        val startLon = parseCoordinateInput(lonText)?.coerceIn(-180.0, 180.0) ?: location.longitude
         InteractiveMapPickerDialog(
             initialLatitude = startLat,
             initialLongitude = startLon,
@@ -686,13 +883,14 @@ fun LocationEditModalSheet(
                 postalCode = newPostalCode
                 country = newCountry
                 customFullAddressOverride = newCustomAddress
+                statusMessage = null
 
                 onSaveLocation(
                     true,
                     LocationSource.MANUAL_MAP,
                     picked.latitude,
                     picked.longitude,
-                    altText.toDoubleOrNull() ?: location.altitudeMeters,
+                    parseCoordinateInput(altText) ?: location.altitudeMeters,
                     picked.plusCode,
                     newStreet,
                     newSubLocality,

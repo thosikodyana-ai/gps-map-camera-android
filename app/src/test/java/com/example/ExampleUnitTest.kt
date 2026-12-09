@@ -4,12 +4,37 @@ import com.example.model.LocationMetadata
 import com.example.model.LocationSource
 import com.example.model.PlusCodeGenerator
 import com.example.stamp.WebMercatorMath
+import com.example.ui.components.parseCoordinateInput
+import com.example.ui.components.tryExtractPastedCoordinatePair
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
 class ExampleUnitTest {
+
+    @Test
+    fun parseCoordinateInput_supportsCommaAndDotDecimals() {
+        assertEquals(-7.074907, parseCoordinateInput("-7,0749070")!!, 1e-7)
+        assertEquals(109.027418, parseCoordinateInput("109,0274180")!!, 1e-7)
+        assertEquals(-7.074907, parseCoordinateInput(" -7.0749070° ")!!, 1e-7)
+        assertNull(parseCoordinateInput("-"))
+        assertNull(parseCoordinateInput(""))
+    }
+
+    @Test
+    fun tryExtractPastedCoordinatePair_splitsPairsWithoutBreakingSingleCommaDecimals() {
+        assertNull(tryExtractPastedCoordinatePair("-7,0749070"))
+        assertEquals(
+            Pair("-7.0749070", "109.0274180"),
+            tryExtractPastedCoordinatePair("-7.0749070, 109.0274180")
+        )
+        assertEquals(
+            Pair("-7.0749070", "109.0274180"),
+            tryExtractPastedCoordinatePair("-7,0749070, 109,0274180")
+        )
+    }
 
     @Test
     fun webMercatorMath_roundTripLatLonToTileAndBack_isAccurate() {

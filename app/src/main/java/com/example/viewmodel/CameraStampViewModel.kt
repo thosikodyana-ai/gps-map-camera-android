@@ -511,18 +511,24 @@ class CameraStampViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             val geocoded = locationEngine.reverseGeocode(loc.latitude, loc.longitude)
             if (geocoded != null) {
+                val hasStructured = geocoded.street.isNotBlank() ||
+                    geocoded.locality.isNotBlank() ||
+                    geocoded.city.isNotBlank() ||
+                    geocoded.province.isNotBlank()
                 _locationState.update { current ->
                     current.copy(
-                        street = geocoded.street.ifBlank { current.street },
-                        subLocality = geocoded.subLocality.ifBlank { current.subLocality },
-                        locality = geocoded.locality.ifBlank { current.locality },
-                        city = geocoded.city.ifBlank { current.city },
-                        province = geocoded.province.ifBlank { current.province },
-                        postalCode = geocoded.postalCode.ifBlank { current.postalCode },
-                        country = geocoded.country.ifBlank { current.country },
-                        customFullAddressOverride = ""
+                        plusCode = PlusCodeGenerator.generateShortPlusCode(current.latitude, current.longitude),
+                        street = geocoded.street,
+                        subLocality = geocoded.subLocality,
+                        locality = geocoded.locality,
+                        city = geocoded.city,
+                        province = geocoded.province,
+                        postalCode = geocoded.postalCode,
+                        country = geocoded.country.ifBlank { current.country.ifBlank { "Indonesia" } },
+                        customFullAddressOverride = if (hasStructured) "" else geocoded.formattedAddress
                     )
                 }
+                persistLocationStateToDatabase(_locationState.value)
                 _toastMessage.value = "Alamat diperbarui dari koordinat"
                 reRenderActivePreviewIfNeeded()
             } else {
